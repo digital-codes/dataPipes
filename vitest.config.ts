@@ -9,6 +9,7 @@ export default defineConfig({
     },
     browser: {
       enabled: true,
+      headless: true, // CI machines have no display; nightly firefox fixture in /tmp
       provider: webdriverio(), // https://vitest.dev/config/browser/provider
       instances: [
         {
