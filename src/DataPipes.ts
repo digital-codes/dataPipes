@@ -70,6 +70,24 @@ class DataPipes {
     private edgeIdx: number = 0;    // increases only with addedge
     // edge-drag creation state (edgehandles equivalent)
     private edgeDrag: { from: string; x: number; y: number } | null = null;
+    // gesture state: background drag-pan and two-pointer pinch zoom
+    private panDrag: { clientX: number; clientY: number; tx: number; ty: number; moved: boolean } | null = null;
+    private pointers = new Map<number | string, { x: number; y: number }>();
+    private synthSerial = 0;
+    private lastSynthPid: number | string | null = null;
+
+    // trusted pointers carry a unique pointerId; untrusted (test) events all
+    // report 0 in Firefox — resolve then to the most recently pressed pointer
+    private pointerKey(event: PointerEvent, press = false): number | string | null {
+        if (event.pointerId > 0) return event.pointerId;
+        if (press) {
+            const pid = `s${++this.synthSerial}`;
+            this.lastSynthPid = pid;
+            return pid;
+        }
+        return this.lastSynthPid;
+    }
+    private pinch: { dist: number; scale: number; midModel: { x: number; y: number }; baseX: number; baseY: number } | null = null;
     // long-press detection
     private holdTimer: ReturnType<typeof setTimeout> | null = null;
     private holdStart: { x: number; y: number } | null = null;
@@ -77,6 +95,8 @@ class DataPipes {
     private zoomFactor: number;
     // decoded image cache: icon src -> Image (one decode per source)
     private iconCache = new Map<string, HTMLImageElement>();
+    // dimensions of the last png() export (test hook)
+    private lastPng: { w: number; h: number } | null = null;
     // callback function
     private callBack: ((result: { [key: string]: any }) => void);
     // default values
@@ -91,6 +111,11 @@ class DataPipes {
     // zoom clamp range; datencafe widens it via zoomLimits()
     private zoomMin = 0.25;
     private zoomMax = 1;
+    // HiDPI rendering: backing store at devicePixelRatio (capped), CSS size
+    // kept at logical pixels so layout, hit-testing and tests stay in css px
+    private cssW: number;
+    private cssH: number;
+    private pixelRatio: number;
 
     private viewport = { scale: 1, translateX: 0, translateY: 0 };
 
@@ -105,8 +130,14 @@ class DataPipes {
         this.wrapper.style.overflow = "visible";
         this.wrapper.style.transformOrigin = "0 0";
         this.canvas = document.createElement("canvas");
-        this.canvas.width = width;
-        this.canvas.height = height;
+        this.cssW = width;
+        this.cssH = height;
+        const dpr = (globalThis as { devicePixelRatio?: number }).devicePixelRatio ?? 1;
+        this.pixelRatio = Math.min(Math.max(dpr || 1, 1), 2);
+        this.canvas.width = Math.round(width * this.pixelRatio);
+        this.canvas.height = Math.round(height * this.pixelRatio);
+        this.canvas.style.width = `${width}px`;
+        this.canvas.style.height = `${height}px`;
 
         this.wrapper.appendChild(this.canvas);
         container.appendChild(this.wrapper);
@@ -322,6 +353,23 @@ class DataPipes {
         return this.viewport.scale;
     }
 
+    // current viewport transform (translate/scale) for host-side mapping
+    getView(): { scale: number; translateX: number; translateY: number } {
+        return { ...this.viewport };
+    }
+
+    // model-space rectangle currently visible inside the container
+    getViewRect(): { x1: number; y1: number; w: number; h: number } {
+        const cw = this.container.clientWidth || this.canvas.width;
+        const ch = this.container.clientHeight || this.canvas.height;
+        return {
+            x1: -this.viewport.translateX / this.viewport.scale,
+            y1: -this.viewport.translateY / this.viewport.scale,
+            w: cw / this.viewport.scale,
+            h: ch / this.viewport.scale,
+        };
+    }
+
     pan(dx: number, dy: number): void {
         this.viewport.translateX += dx;
         this.viewport.translateY += dy;
@@ -351,7 +399,7 @@ class DataPipes {
     }
 
     // scale + translate so every node is visible inside the container
-    fitToContent(padding: number = 20): void {
+    fitToContent(padding: number = 40): void {
         if (this.nodes.length === 0) {
             this.resetView();
             return;
@@ -374,22 +422,40 @@ class DataPipes {
         this.updateViewport();
     }
 
-    // raster export of the full graph (former cy.value.png())
+    // raster export of the graph content (former cy.value.png()): the
+    // bounding box of nodes (plus margins/label space) rendered at a high
+    // pixel scale, not a stamp inside the raw canvas
     png(options: { bg?: string; maxWidth?: number } = {}): string {
-        this.render();
-        const source = this.canvas;
-        let out: HTMLCanvasElement = source;
-        if (options.maxWidth && source.width > options.maxWidth) {
-            const factor = options.maxWidth / source.width;
-            out = document.createElement("canvas");
-            out.width = options.maxWidth;
-            out.height = Math.round(source.height * factor);
-            const ctx = out.getContext("2d");
-            if (ctx) {
-                ctx.fillStyle = options.bg ?? "#ffffff";
-                ctx.fillRect(0, 0, out.width, out.height);
-                ctx.drawImage(source, 0, 0, out.width, out.height);
-            }
+        this.render(); // warm the icon cache / finish pending decodes
+        if (this.nodes.length === 0) {
+            return this.canvas.toDataURL("image/png");
+        }
+        // content bbox incl. label space above nodes and edge strokes
+        let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+        for (const node of this.nodes) {
+            x1 = Math.min(x1, node.x);
+            y1 = Math.min(y1, node.y - (node.label ? this.textSize + 10 : 0));
+            x2 = Math.max(x2, node.x + node.size);
+            y2 = Math.max(y2, node.y + node.size);
+        }
+        const margin = 30;
+        const bx1 = x1 - margin, by1 = y1 - margin, bx2 = x2 + margin, by2 = y2 + margin;
+        const bw = bx2 - bx1, bh = by2 - by1;
+        // aim for maxWidth (or content width): upscale small graphs up to 3x,
+        // downscale oversized graphs to the requested width
+        const targetW = options.maxWidth ?? bw;
+        const scale = Math.max(Math.min(targetW / bw, 3), 0.05);
+        const out = document.createElement("canvas");
+        out.width = Math.round(bw * scale);
+        out.height = Math.round(bh * scale);
+        this.lastPng = { w: out.width, h: out.height };
+        const ctx = out.getContext("2d");
+        if (ctx) {
+            ctx.fillStyle = options.bg ?? "#ffffff";
+            ctx.fillRect(0, 0, out.width, out.height);
+            ctx.setTransform(scale, 0, 0, scale, -bx1 * scale, -by1 * scale);
+            this.drawScene(ctx);
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
         }
         return out.toDataURL("image/png");
     }
@@ -478,6 +544,11 @@ class DataPipes {
         return this.iconCache.size;
     }
 
+    // dimensions of the last png() export (test hook: content-fit behaviour)
+    getLastPngSize(): { w: number; h: number } | null {
+        return this.lastPng;
+    }
+
     private getIcon(src: string): HTMLImageElement | null {
         let img = this.iconCache.get(src);
         if (!img) {
@@ -500,17 +571,9 @@ class DataPipes {
 
     private render(): void {
         this.wrapper.style.background = this.bgColor;
-        this.context.clearRect(0, 0, this.canvas.width, this.canvas.height);
-
-        // Draw edges
-        for (const edge of this.edges) {
-            const fromNode = this.nodes.find(node => node.id === edge.from);
-            const toNode = this.nodes.find(node => node.id === edge.to);
-            if (!fromNode || !toNode) continue;
-
-            this.drawEdgeLine(fromNode.x + fromNode.size / 2, fromNode.y + fromNode.size / 2,
-                toNode.x + toNode.size / 2, toNode.y + toNode.size / 2, edge);
-        }
+        // HiDPI: draw in logical px, backing store is pixelRatio-folded
+        this.context.setTransform(this.pixelRatio, 0, 0, this.pixelRatio, 0, 0);
+        this.context.clearRect(0, 0, this.cssW, this.cssH);
 
         // edge-drag preview
         if (this.edgeDrag) {
@@ -528,19 +591,35 @@ class DataPipes {
             }
         }
 
+        this.drawScene(this.context);
+    }
+
+    // edges + nodes; shared by the live canvas (DPR-scaled context) and the
+    // content-fitted offscreen png export
+    private drawScene(ctx: CanvasRenderingContext2D): void {
+        // Draw edges
+        for (const edge of this.edges) {
+            const fromNode = this.nodes.find(node => node.id === edge.from);
+            const toNode = this.nodes.find(node => node.id === edge.to);
+            if (!fromNode || !toNode) continue;
+
+            this.drawEdgeLine(ctx, fromNode.x + fromNode.size / 2, fromNode.y + fromNode.size / 2,
+                toNode.x + toNode.size / 2, toNode.y + toNode.size / 2, edge);
+        }
+
         // Draw nodes
         for (const node of this.nodes) {
-            this.drawNode(node);
+            this.drawNode(ctx, node);
         }
     }
 
-    private drawEdgeLine(startX: number, startY: number, endX: number, endY: number, edge: EdgeConfig): void {
-        this.context.strokeStyle = this.selectedEdge === edge ? this.borderColor : this.textColor
-        this.context.lineWidth = this.selectedEdge === edge ? this.edgeWidth + 2 : this.edgeWidth
-        this.context.beginPath();
-        this.context.moveTo(startX, startY);
-        this.context.lineTo(endX, endY);
-        this.context.stroke();
+    private drawEdgeLine(ctx: CanvasRenderingContext2D, startX: number, startY: number, endX: number, endY: number, edge: EdgeConfig): void {
+        ctx.strokeStyle = this.selectedEdge === edge ? this.borderColor : this.textColor
+        ctx.lineWidth = this.selectedEdge === edge ? this.edgeWidth + 2 : this.edgeWidth
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
 
         // Calculate midpoint for label and arrow
         const midX = (startX + endX) / 2;
@@ -548,12 +627,12 @@ class DataPipes {
 
         // Draw edge label
         if (edge.label) {
-            this.context.fillStyle = this.textColor;
-            this.context.font = `${this.textSize}px Arial`;
-            this.context.textAlign = "center";
-            this.context.textBaseline = "middle";
-            this.context.strokeStyle = this.borderColor;
-            this.context.fillText(edge.label, midX + 8, midY - 8); // Position slightly above the line
+            ctx.fillStyle = this.textColor;
+            ctx.font = `${this.textSize}px Arial`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.strokeStyle = this.borderColor;
+            ctx.fillText(edge.label, midX + 8, midY - 8); // Position slightly above the line
         }
 
         // Position arrow to the right of the label
@@ -566,55 +645,55 @@ class DataPipes {
         // Draw arrowhead
         const arrowSize = 16;
         const angle = Math.atan2(endY - startY, endX - startX);
-        this.context.beginPath();
-        this.context.moveTo(arrowX, arrowY);
-        this.context.lineTo(
+        ctx.beginPath();
+        ctx.moveTo(arrowX, arrowY);
+        ctx.lineTo(
             arrowX - arrowSize * Math.cos(angle - Math.PI / 6),
             arrowY - arrowSize * Math.sin(angle - Math.PI / 6)
         );
-        this.context.lineTo(
+        ctx.lineTo(
             arrowX - arrowSize * Math.cos(angle + Math.PI / 6),
             arrowY - arrowSize * Math.sin(angle + Math.PI / 6)
         );
 
-        this.context.closePath();
-        this.context.fillStyle = this.textColor;
-        this.context.fill();
+        ctx.closePath();
+        ctx.fillStyle = this.textColor;
+        ctx.fill();
     }
 
-    private drawNode(node: NodeConfig): void {
-        this.context.fillStyle = this.selectedNode === node ? this.selectColor : (node.bgColor ?? this.bgColor);
-        this.context.strokeStyle = node.borderColor ?? this.borderColor;
-        this.context.lineWidth = this.borderWidth;
+    private drawNode(ctx: CanvasRenderingContext2D, node: NodeConfig): void {
+        ctx.fillStyle = this.selectedNode === node ? this.selectColor : (node.bgColor ?? this.bgColor);
+        ctx.strokeStyle = node.borderColor ?? this.borderColor;
+        ctx.lineWidth = this.borderWidth;
 
         const halfSize = node.size / 2;
 
         // Draw node shape
         const shape = node.shape;
-        this.context.beginPath();
+        ctx.beginPath();
         if (shape === "circle") {
-            this.context.arc(node.x + halfSize, node.y + halfSize, halfSize, 0, Math.PI * 2);
-            this.context.closePath();
+            ctx.arc(node.x + halfSize, node.y + halfSize, halfSize, 0, Math.PI * 2);
+            ctx.closePath();
         } else if (shape === "star") {
-            this.drawStar(node.x + halfSize, node.y + halfSize, 5, halfSize, halfSize / 2);
+            this.drawStar(ctx, node.x + halfSize, node.y + halfSize, 5, halfSize, halfSize / 2);
         } else if (shape === "rect") {
-            this.context.rect(node.x, node.y, node.size, node.size);
+            ctx.rect(node.x, node.y, node.size, node.size);
         } else if (shape === "roundrect") {
-            this.roundRectPath(node.x, node.y, node.size, node.size, 8);
+            this.roundRectPath(ctx, node.x, node.y, node.size, node.size, 8);
         } else if (shape === "octagon") {
-            this.octagonPath(node.x, node.y, node.size, node.size, node.size * 0.28);
+            this.octagonPath(ctx, node.x, node.y, node.size, node.size, node.size * 0.28);
         } else {
             // square
-            this.context.rect(node.x, node.y, node.size, node.size);
+            ctx.rect(node.x, node.y, node.size, node.size);
         }
         if (shape === "square" || shape === "rect") {
             // legacy fully-filled + stroked path
-            this.context.closePath();
-            this.context.fill();
-            this.context.strokeRect(node.x, node.y, node.size, node.size);
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeRect(node.x, node.y, node.size, node.size);
         } else {
-            this.context.fill();
-            this.context.stroke();
+            ctx.fill();
+            ctx.stroke();
         }
 
         // node icon, if it is drawable yet (cache: one decode per source)
@@ -623,60 +702,60 @@ class DataPipes {
             if (img) {
                 const imgSize = Math.round(node.size * .75);
                 const imgOffs = Math.ceil((node.size - imgSize) / 2);
-                this.context.drawImage(img, node.x + imgOffs, node.y + imgOffs, imgSize, imgSize);
+                ctx.drawImage(img, node.x + imgOffs, node.y + imgOffs, imgSize, imgSize);
             }
         }
 
         // Draw node label
         if (node.label) {
-            this.context.fillStyle = this.textColor;
-            this.context.font = `${this.textSize}px Arial`;
-            this.context.textAlign = "center";
-            this.context.textBaseline = "bottom";
-            this.context.strokeStyle = this.borderColor;
+            ctx.fillStyle = this.textColor;
+            ctx.font = `${this.textSize}px Arial`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "bottom";
+            ctx.strokeStyle = this.borderColor;
             const centerX = node.x + halfSize;
             const centerY = node.y - 4;
-            this.context.fillText(node.label, centerX, centerY);
+            ctx.fillText(node.label, centerX, centerY);
         }
     }
 
-    private roundRectPath(x: number, y: number, w: number, h: number, r: number): void {
+    private roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
         const rr = Math.min(r, w / 2, h / 2);
-        this.context.beginPath();
-        this.context.moveTo(x + rr, y);
-        this.context.lineTo(x + w - rr, y);
-        this.context.arcTo(x + w, y, x + w, y + rr, rr);
-        this.context.lineTo(x + w, y + h - rr);
-        this.context.arcTo(x + w, y + h, x + w - rr, y + h, rr);
-        this.context.lineTo(x + rr, y + h);
-        this.context.arcTo(x, y + h, x, y + h - rr, rr);
-        this.context.lineTo(x, y + rr);
-        this.context.arcTo(x, y, x + rr, y, rr);
-        this.context.closePath();
+        ctx.beginPath();
+        ctx.moveTo(x + rr, y);
+        ctx.lineTo(x + w - rr, y);
+        ctx.arcTo(x + w, y, x + w, y + rr, rr);
+        ctx.lineTo(x + w, y + h - rr);
+        ctx.arcTo(x + w, y + h, x + w - rr, y + h, rr);
+        ctx.lineTo(x + rr, y + h);
+        ctx.arcTo(x, y + h, x, y + h - rr, rr);
+        ctx.lineTo(x, y + rr);
+        ctx.arcTo(x, y, x + rr, y, rr);
+        ctx.closePath();
     }
 
-    private octagonPath(x: number, y: number, w: number, h: number, cut: number): void {
-        this.context.beginPath();
-        this.context.moveTo(x + cut, y);
-        this.context.lineTo(x + w - cut, y);
-        this.context.lineTo(x + w, y + cut);
-        this.context.lineTo(x + w, y + h - cut);
-        this.context.lineTo(x + w - cut, y + h);
-        this.context.lineTo(x + cut, y + h);
-        this.context.lineTo(x, y + h - cut);
-        this.context.lineTo(x, y + cut);
-        this.context.closePath();
+    private octagonPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, cut: number): void {
+        ctx.beginPath();
+        ctx.moveTo(x + cut, y);
+        ctx.lineTo(x + w - cut, y);
+        ctx.lineTo(x + w, y + cut);
+        ctx.lineTo(x + w, y + h - cut);
+        ctx.lineTo(x + w - cut, y + h);
+        ctx.lineTo(x + cut, y + h);
+        ctx.lineTo(x, y + h - cut);
+        ctx.lineTo(x, y + cut);
+        ctx.closePath();
     }
 
-    private drawStar(cx: number, cy: number, spikes: number, outerRadius: number, innerRadius: number): void {
+    private drawStar(ctx: CanvasRenderingContext2D, cx: number, cy: number, spikes: number, outerRadius: number, innerRadius: number): void {
         const step = Math.PI / spikes;
         for (let i = 0; i < spikes * 2; i++) {
             const radius = i % 2 === 0 ? outerRadius : innerRadius;
             const x = cx + Math.cos(i * step) * radius;
             const y = cy + Math.sin(i * step) * radius;
-            this.context.lineTo(x, y);
+            ctx.lineTo(x, y);
         }
-        this.context.closePath();
+        ctx.closePath();
     }
 
     // ---------------- pointer coordinate mapping ----------------
@@ -687,8 +766,10 @@ class DataPipes {
     private localPoint(event: PointerEvent): { x: number; y: number } {
         const rect = this.wrapper.getBoundingClientRect();
         if (rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
-        const sx = this.canvas.width / rect.width;
-        const sy = this.canvas.height / rect.height;
+        // the rect already includes the CSS transform; the wrapper's layout
+        // width is the logical canvas width (device-pixel-ratio independent)
+        const sx = this.cssW / rect.width;
+        const sy = this.cssH / rect.height;
         return {
             x: (event.clientX - rect.left) * sx,
             y: (event.clientY - rect.top) * sy,
@@ -745,12 +826,35 @@ class DataPipes {
         this.wrapper.addEventListener("pointerdown", (event) => {
             const p = this.localPoint(event);
             try { this.wrapper.setPointerCapture(event.pointerId); } catch { /* synthetic events */ }
+            const pid = this.pointerKey(event, true);
+            if (pid !== null) this.pointers.set(pid, { x: event.clientX, y: event.clientY });
 
             if (this.edgeDrag) {
                 // update preview anchor; finalisation happens on pointerup
                 this.edgeDrag.x = p.x;
                 this.edgeDrag.y = p.y;
                 this.render();
+                return;
+            }
+
+            // second background pointer while another background gesture runs -> pinch zoom
+            if (this.pointers.size === 2 && this.panDrag && !this.selectedNode) {
+                const pts = [...this.pointers.values()];
+                const dist = Math.max(Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), 1);
+                const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+                const rect = this.wrapper.getBoundingClientRect();
+                this.pinch = {
+                    dist,
+                    scale: this.viewport.scale,
+                    midModel: {
+                        x: (mid.x - rect.left) / this.viewport.scale,
+                        y: (mid.y - rect.top) / this.viewport.scale,
+                    },
+                    baseX: rect.left - this.viewport.translateX,
+                    baseY: rect.top - this.viewport.translateY,
+                };
+                this.panDrag = null;
+                endHold();
                 return;
             }
 
@@ -807,18 +911,48 @@ class DataPipes {
                 return;
             }
 
-            // empty canvas: clear selections
-            this.selectedNode = null;
-            this.selectedEdge = null;
-            this.render();
+            // empty canvas: start background pan; a release without movement
+            // falls back to the old click behaviour (clear selections)
+            this.panDrag = {
+                clientX: event.clientX,
+                clientY: event.clientY,
+                tx: this.viewport.translateX,
+                ty: this.viewport.translateY,
+                moved: false,
+            };
         });
 
         this.wrapper.addEventListener("pointermove", (event) => {
             const p = this.localPoint(event);
+            const pid = this.pointerKey(event);
+            if (pid !== null && this.pointers.has(pid)) {
+                this.pointers.set(pid, { x: event.clientX, y: event.clientY });
+            }
             if (this.edgeDrag) {
                 this.edgeDrag.x = p.x;
                 this.edgeDrag.y = p.y;
                 this.render();
+                return;
+            }
+            if (this.pinch && this.pointers.size >= 2) {
+                const pts = [...this.pointers.values()];
+                const dist = Math.max(Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), 1);
+                const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+                const newScale = Math.min(Math.max((this.pinch.scale * dist) / this.pinch.dist, this.zoomMin), this.zoomMax);
+                // keep the pinch-start model midpoint under the moving mid
+                this.viewport.scale = newScale;
+                this.viewport.translateX = mid.x - this.pinch.baseX - this.pinch.midModel.x * newScale;
+                this.viewport.translateY = mid.y - this.pinch.baseY - this.pinch.midModel.y * newScale;
+                this.updateViewport();
+                return;
+            }
+            if (this.panDrag) {
+                const dx = event.clientX - this.panDrag.clientX;
+                const dy = event.clientY - this.panDrag.clientY;
+                if (Math.abs(dx) > 3 || Math.abs(dy) > 3) this.panDrag.moved = true;
+                this.viewport.translateX = this.panDrag.tx + dx;
+                this.viewport.translateY = this.panDrag.ty + dy;
+                this.updateViewport();
                 return;
             }
             // moving beyond a few px cancels a pending long-press
@@ -835,6 +969,26 @@ class DataPipes {
         });
 
         this.wrapper.addEventListener("pointerup", (event) => {
+            const pid = this.pointerKey(event);
+            if (pid !== null) this.pointers.delete(pid);
+            if (this.pinch) {
+                // a lifted finger ends the pinch gesture
+                this.pinch = null;
+                endHold();
+                isDragging = false;
+                return;
+            }
+            if (this.panDrag) {
+                const wasClick = !this.panDrag.moved;
+                this.panDrag = null;
+                if (wasClick) {
+                    // old empty-canvas click behaviour: clear selections
+                    this.selectedNode = null;
+                    this.selectedEdge = null;
+                    this.render();
+                }
+                return;
+            }
             if (this.edgeDrag) {
                 const p = this.localPoint(event);
                 const target = this.hitTestNode(p, this.edgeDrag.from);
@@ -860,14 +1014,38 @@ class DataPipes {
             this.emit({ state: "up", node: nid, edge: eid });
         });
 
-        this.wrapper.addEventListener("pointercancel", () => {
+        this.wrapper.addEventListener("pointercancel", (event) => {
+            const pid = this.pointerKey(event);
+            if (pid !== null) this.pointers.delete(pid);
             isDragging = false;
             endHold();
+            this.panDrag = null;
+            this.pinch = null;
             if (this.edgeDrag) {
                 this.edgeDrag = null;
                 this.render();
             }
         });
+
+        // wheel / trackpad zoom to cursor (ctrl+wheel pinch gesture included)
+        this.wrapper.addEventListener("wheel", (event) => {
+            event.preventDefault();
+            const rect = this.wrapper.getBoundingClientRect();
+            if (rect.width === 0) return;
+            const oldScale = this.viewport.scale;
+            const factor = event.deltaY < 0 ? this.zoomFactor : 1 / this.zoomFactor;
+            const newScale = Math.min(Math.max(oldScale * factor, this.zoomMin), this.zoomMax);
+            if (newScale === oldScale) return;
+            // model point under the cursor must stay under the cursor
+            const mx = (event.clientX - rect.left) / oldScale;
+            const my = (event.clientY - rect.top) / oldScale;
+            const baseX = rect.left - this.viewport.translateX;
+            const baseY = rect.top - this.viewport.translateY;
+            this.viewport.scale = newScale;
+            this.viewport.translateX = event.clientX - baseX - mx * newScale;
+            this.viewport.translateY = event.clientY - baseY - my * newScale;
+            this.updateViewport();
+        }, { passive: false });
 
         if (window) {
             window.addEventListener("resize", () => {

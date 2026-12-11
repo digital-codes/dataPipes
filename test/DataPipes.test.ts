@@ -510,7 +510,7 @@ describe('DataPipes', () => {
     // viewport: fit-to-content, zoom limits, png export
 
     describe('viewport and export', () => {
-        it('fitToContent frames the graph into the container', () => {
+        it('fitToContent frames the graph into the container (centred)', () => {
             const dp = new DataPipes(container, 2000, 2000);
             dp.addNode({ id: 'n1', x: 100, y: 100, size: 100 });
             dp.fitToContent();
@@ -519,6 +519,17 @@ describe('DataPipes', () => {
             // tx = (800-100)/2 - 100 = 250, ty = (600-100)/2 - 100 = 150
             expect(t).toMatch(/scale\(1\)/);
             expect(t).toMatch(/translate\(250px,\s*150px\)/);
+        });
+
+        it('fitToContent default margin of 40px is applied when scale is free', () => {
+            const dp = new DataPipes(container, 2000, 2000);
+            dp.zoomLimits(0.05, 20);
+            dp.addNode({ id: 'n1', x: 100, y: 100, size: 100 });
+            dp.fitToContent();
+            const t = dp.getWrapper().style.transform;
+            // scale = min((800-80)/100, (600-80)/100) = 5.2
+            expect(t).toMatch(/scale\(5\.?0*2?\)/);
+            expect(t).toMatch(/translate\(-380px,\s*-480px\)/);
         });
 
         it('fitToContent on an empty graph resets the view', () => {
@@ -544,6 +555,118 @@ describe('DataPipes', () => {
             expect(png.startsWith('data:image/png;base64,')).toBe(true);
             const full = dp.png({});
             expect(full.startsWith('data:image/png;base64,')).toBe(true);
+        });
+    });
+
+    // ---------------------------------------------------------------
+    // gestures (owner feedback): wheel zoom to cursor, background pan, pinch
+
+    describe('gestures', () => {
+        let dp: DataPipes;
+        let events: Array<Record<string, any>>;
+
+        beforeEach(() => {
+            events = [];
+            dp = new DataPipes(container, 2000, 2000, (e) => events.push(e));
+            dp.zoomLimits(0.5, 10);
+            dp.addNode({ id: 'n1', x: 100, y: 100, size: 40 });
+        });
+
+        const pointer = (type: string, id: number, x: number, y: number) => {
+            const rect = dp.getWrapper().getBoundingClientRect();
+            dp.getWrapper().dispatchEvent(new PointerEvent(type, {
+                bubbles: true, pointerId: id,
+                clientX: rect.left + x, clientY: rect.top + y,
+            }));
+        };
+        const wheel = (x: number, y: number, deltaY: number) => {
+            const rect = dp.getWrapper().getBoundingClientRect();
+            dp.getWrapper().dispatchEvent(new WheelEvent('wheel', {
+                bubbles: true, cancelable: true,
+                clientX: rect.left + x, clientY: rect.top + y, deltaY,
+            }));
+        };
+
+        it('wheel zoom keeps the point under the cursor fixed', () => {
+            // cursor sits exactly on the node centre (press-free transform read)
+            // NB: the wrapper rect already includes the translate — don't subtract it
+            const readModel = (clientX: number, clientY: number) => {
+                const m = dp.getWrapper().style.transform.match(
+                    /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)\s*scale\(([\d.]+)\)/)!;
+                const s = parseFloat(m[3]);
+                const rect = dp.getWrapper().getBoundingClientRect();
+                return { x: (clientX - rect.left) / s, y: (clientY - rect.top) / s };
+            };
+            const base = dp.getWrapper().getBoundingClientRect();
+            const cx = base.left + 120, cy = base.top + 120; // on the node
+            wheel(cx, cy, -100);
+            const t1 = dp.getWrapper().style.transform;
+            expect(t1).toMatch(/scale\(1.2\)/);
+            // node centre stays under the cursor
+            const m = readModel(cx, cy);
+            expect(m.x).toBeCloseTo(120, 5);
+            expect(m.y).toBeCloseTo(120, 5);
+        });
+
+        it('wheel zoom honours the zoom limits', () => {
+            for (let i = 0; i < 16; i++) wheel(100, 100, -100);
+            expect(dp.getZoom()).toBe(10);
+            for (let i = 0; i < 30; i++) wheel(100, 100, 100);
+            expect(dp.getZoom()).toBe(0.5);
+        });
+
+        it('background drag pans the view and hit-testing follows', () => {
+            pointer('pointerdown', 1, 700, 300); // empty canvas
+            pointer('pointermove', 1, 900, 200);
+            pointer('pointerup', 1, 900, 200);
+            const t = dp.getWrapper().style.transform;
+            expect(t).toMatch(/translate\(200px,\s*-100px\)/);
+            // after panning, the node centre sits at base + translate + 120*scale;
+            // the (already transformed) rect leaves the translate to be added by the gesture only
+            const rect = dp.getWrapper().getBoundingClientRect();
+            const m = t.match(/translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)\s*scale\(([\d.]+)\)/)!;
+            const tx = parseFloat(m[1]); const ty = parseFloat(m[2]); const s = parseFloat(m[3]);
+            const prePanRect = { left: rect.left - tx, top: rect.top - ty };
+            const nx = prePanRect.left + tx + 120 * s; // = rect.left + 120*s
+            const ny = prePanRect.top + ty + 120 * s;  // = rect.top + 120*s
+            pointer('pointerdown', 2, nx - rect.left, ny - rect.top);
+            // panning keeps selection: a press on the node still selects it
+            expect(dp.getNodes()[0].selected).toBe(true);
+        });
+
+        it('a background click without movement still clears the selection', () => {
+            const rect = dp.getWrapper().getBoundingClientRect();
+            // press the node -> selected
+            pointer('pointerdown', 1, 120, 120);
+            expect(dp.getNodes()[0].selected).toBe(true);
+            pointer('pointerup', 1, 120, 120);
+            // background click without movement clears it
+            pointer('pointerdown', 2, 600, 300);
+            pointer('pointerup', 2, 600, 300);
+            expect(dp.getNodes()[0].selected).toBe(false);
+        });
+
+        it('two background pointers pinch-zoom around the initial midpoint', () => {
+            // both presses on EMPTY canvas (the node sits at 100..140)
+            pointer('pointerdown', 1, 600, 600);
+            pointer('pointerdown', 2, 800, 800); // distance 282.8
+            pointer('pointermove', 2, 900, 900); // distance 424.3 -> scale 1.5x
+            expect(dp.getZoom()).toBeCloseTo(1.5, 1);
+            pointer('pointerup', 2, 900, 900);
+            pointer('pointerup', 1, 600, 600);
+        });
+
+        it('png export crops to the graph content instead of the raw canvas', () => {
+            const png = dp.png({ bg: '#ffffff', maxWidth: 1280 });
+            expect(png.startsWith('data:image/png;base64,')).toBe(true);
+            const size = dp.getLastPngSize()!;
+            // bbox w: 40 + 2*30 margin = 100 -> upscaled to 300 (cap 3), not 1280/2000;
+            // bbox h adds title label space (textSize 16 + 10) above the node
+            expect(size.w).toBeLessThanOrEqual(1280);
+            expect(size.w).toBeLessThanOrEqual(3 * 100 + 2);
+            expect(size.h).toBeLessThanOrEqual(3 * 126 + 2);
+            const big = dp.png({ bg: '#ffffff', maxWidth: 50 });
+            expect(dp.getLastPngSize()!.w).toBe(50); // small target downscales by width
         });
     });
 });
