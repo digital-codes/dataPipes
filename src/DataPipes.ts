@@ -37,6 +37,11 @@ export interface EdgeConfig {
     toPort?: string; // input port of the target node (single edge per port)
     label?: string;
     selected?: boolean;
+    // per-edge line style (datencafe pipeline-dag change): dotted marks
+    // edges that carry no valid data yet; solid is the default rendering
+    lineStyle?: "solid" | "dotted";
+    // optional per-edge stroke color override (defaults to the app/text color)
+    lineColor?: string;
 }
 
 export interface DataPipesOptions {
@@ -614,12 +619,14 @@ class DataPipes {
     }
 
     private drawEdgeLine(ctx: CanvasRenderingContext2D, startX: number, startY: number, endX: number, endY: number, edge: EdgeConfig): void {
-        ctx.strokeStyle = this.selectedEdge === edge ? this.borderColor : this.textColor
+        ctx.strokeStyle = edge.lineColor ?? (this.selectedEdge === edge ? this.borderColor : this.textColor)
         ctx.lineWidth = this.selectedEdge === edge ? this.edgeWidth + 2 : this.edgeWidth
+        ctx.setLineDash(edge.lineStyle === "dotted" ? [4, 6] : [])
         ctx.beginPath();
         ctx.moveTo(startX, startY);
         ctx.lineTo(endX, endY);
         ctx.stroke();
+        ctx.setLineDash([]);
 
         // Calculate midpoint for label and arrow
         const midX = (startX + endX) / 2;

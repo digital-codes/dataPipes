@@ -559,6 +559,47 @@ describe('DataPipes', () => {
     });
 
     // ---------------------------------------------------------------
+    // per-edge line style (datencafe pipeline-dag change): dotted marks
+    // edges that carry no valid data, lineColor overrides the stroke
+
+    describe('edge line styling', () => {
+        it('renders dotted edges with a shorter dash pattern', () => {
+            const dp = new DataPipes(container, 2000, 2000);
+            const n1 = dp.addNode({ x: 100, y: 100, size: 50 });
+            const n2 = dp.addNode({ x: 300, y: 100, size: 50 });
+            const edgeId = dp.addEdge({ from: n1, to: n2 });
+            const dashSpy = vi.spyOn(CanvasRenderingContext2D.prototype, 'setLineDash');
+            dp.modifyEdgeStyle(edgeId!, { lineStyle: 'dotted' });
+            expect(dashSpy).toHaveBeenCalledWith([4, 6]);
+            dashSpy.mockRestore();
+        });
+
+        it('solid remains the default rendering', () => {
+            const dp = new DataPipes(container, 2000, 2000);
+            const n1 = dp.addNode({ x: 100, y: 100, size: 50 });
+            const n2 = dp.addNode({ x: 300, y: 100, size: 50 });
+            const edgeId = dp.addEdge({ from: n1, to: n2 })!;
+            const edges = dp.getEdges();
+            expect((edges[0] as EdgeConfig).lineStyle ?? 'solid').toBe('solid');
+            const dashSpy = vi.spyOn(CanvasRenderingContext2D.prototype, 'setLineDash');
+            dp.modifyEdgeStyle(edgeId, { lineStyle: 'solid' });
+            expect(dashSpy).toHaveBeenCalledWith([]);
+            dashSpy.mockRestore();
+        });
+
+        it('keeps arbitrary per-edge fields (lineColor) on the edge object', () => {
+            const dp = new DataPipes(container, 2000, 2000);
+            const n1 = dp.addNode({ x: 100, y: 100, size: 50 });
+            const n2 = dp.addNode({ x: 300, y: 100, size: 50 });
+            const edgeId = dp.addEdge({ from: n1, to: n2 })!;
+            dp.modifyEdgeStyle(edgeId, { lineColor: '#999', lineStyle: 'dotted' });
+            const edge = dp.getEdges().find(e => e.id === edgeId) as EdgeConfig;
+            expect(edge.lineColor).toBe('#999');
+            expect(edge.lineStyle).toBe('dotted');
+        });
+    });
+
+    // ---------------------------------------------------------------
     // gestures (owner feedback): wheel zoom to cursor, background pan, pinch
 
     describe('gestures', () => {
