@@ -1,3 +1,4 @@
+import { edgePath, bendOffset, distanceToPath, curvePointAtDistance, type EdgePath } from './edgeGeometry.js';
 
 export type NodeShape =
     | "square"
@@ -602,14 +603,19 @@ class DataPipes {
     // edges + nodes; shared by the live canvas (DPR-scaled context) and the
     // content-fitted offscreen png export
     private drawScene(ctx: CanvasRenderingContext2D): void {
+        // fan-out map for parallel edges between the same node pair
+        const bends = this.edgeBendOffsets();
         // Draw edges
         for (const edge of this.edges) {
             const fromNode = this.nodes.find(node => node.id === edge.from);
             const toNode = this.nodes.find(node => node.id === edge.to);
             if (!fromNode || !toNode) continue;
 
-            this.drawEdgeLine(ctx, fromNode.x + fromNode.size / 2, fromNode.y + fromNode.size / 2,
-                toNode.x + toNode.size / 2, toNode.y + toNode.size / 2, edge);
+            const path = edgePath(
+                fromNode.x + fromNode.size / 2, fromNode.y + fromNode.size / 2,
+                toNode.x + toNode.size / 2, toNode.y + toNode.size / 2,
+                bends.get(edge) ?? 0);
+            this.drawEdgeLine(ctx, path, edge);
         }
 
         // Draw nodes
@@ -618,49 +624,68 @@ class DataPipes {
         }
     }
 
-    private drawEdgeLine(ctx: CanvasRenderingContext2D, startX: number, startY: number, endX: number, endY: number, edge: EdgeConfig): void {
+    // bend offset per edge: edges sharing the same directed from->to pair
+    // (e.g. one source wired to two input ports of one destination) are
+    // spread symmetrically around the straight chord; members are ordered
+    // by natural edge id so the fan-out is deterministic across renders
+    private edgeBendOffsets(): Map<EdgeConfig, number> {
+        const groups = new Map<string, EdgeConfig[]>();
+        for (const edge of this.edges) {
+            const key = `${edge.from}->${edge.to}`;
+            const group = groups.get(key);
+            if (group) group.push(edge);
+            else groups.set(key, [edge]);
+        }
+        const bends = new Map<EdgeConfig, number>();
+        for (const group of groups.values()) {
+            group.sort((a, b) => naturalId(a.id, b.id));
+            group.forEach((edge, index) => {
+                bends.set(edge, bendOffset(index, group.length));
+            });
+        }
+        return bends;
+    }
+
+    private drawEdgeLine(ctx: CanvasRenderingContext2D, path: EdgePath, edge: EdgeConfig): void {
         ctx.strokeStyle = edge.lineColor ?? (this.selectedEdge === edge ? this.borderColor : this.textColor)
         ctx.lineWidth = this.selectedEdge === edge ? this.edgeWidth + 2 : this.edgeWidth
         ctx.setLineDash(edge.lineStyle === "dotted" ? [4, 6] : [])
         ctx.beginPath();
-        ctx.moveTo(startX, startY);
-        ctx.lineTo(endX, endY);
+        ctx.moveTo(path.startX, path.startY);
+        if (path.apexOffset === 0) {
+            // straight legacy rendering (pixel-identical single-edge path)
+            ctx.lineTo(path.endX, path.endY);
+        } else {
+            ctx.quadraticCurveTo(path.controlX, path.controlY, path.endX, path.endY);
+        }
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Calculate midpoint for label and arrow
-        const midX = (startX + endX) / 2;
-        const midY = (startY + endY) / 2;
-
-        // Draw edge label
+        // Draw edge label at the curve midpoint
         if (edge.label) {
             ctx.fillStyle = this.textColor;
             ctx.font = `${this.textSize}px Arial`;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             ctx.strokeStyle = this.borderColor;
-            ctx.fillText(edge.label, midX + 8, midY - 8); // Position slightly above the line
+            ctx.fillText(edge.label, path.midX + 8, path.midY - 8); // Position slightly above the line
         }
 
-        // Position arrow to the right of the label
-        const arrowOffsetX = (endX - startX) / Math.sqrt((endX - startX) ** 2 + (endY - startY) ** 2) * 20;
-        const arrowOffsetY = (endY - startY) / Math.sqrt((endX - startX) ** 2 + (endY - startY) ** 2) * 20;
-
-        const arrowX = midX + arrowOffsetX;
-        const arrowY = midY + arrowOffsetY;
+        // arrowhead 20 model px past the curve midpoint, along the curve
+        const arrow = curvePointAtDistance(path, Math.floor(path.points.length / 2), 20);
+        const angle = Math.atan2(arrow.y - path.midY, arrow.x - path.midX);
 
         // Draw arrowhead
         const arrowSize = 16;
-        const angle = Math.atan2(endY - startY, endX - startX);
         ctx.beginPath();
-        ctx.moveTo(arrowX, arrowY);
+        ctx.moveTo(arrow.x, arrow.y);
         ctx.lineTo(
-            arrowX - arrowSize * Math.cos(angle - Math.PI / 6),
-            arrowY - arrowSize * Math.sin(angle - Math.PI / 6)
+            arrow.x - arrowSize * Math.cos(angle - Math.PI / 6),
+            arrow.y - arrowSize * Math.sin(angle - Math.PI / 6)
         );
         ctx.lineTo(
-            arrowX - arrowSize * Math.cos(angle + Math.PI / 6),
-            arrowY - arrowSize * Math.sin(angle + Math.PI / 6)
+            arrow.x - arrowSize * Math.cos(angle + Math.PI / 6),
+            arrow.y - arrowSize * Math.sin(angle + Math.PI / 6)
         );
 
         ctx.closePath();
@@ -799,22 +824,19 @@ class DataPipes {
     }
 
     private hitTestEdge(p: { x: number; y: number }): EdgeConfig | null {
+        // same fan-out geometry the renderer uses, so each parallel edge of
+        // a same-pair group is reachable along its own curve
+        const bends = this.edgeBendOffsets();
         for (const edge of this.edges) {
             const fromNode = this.nodes.find(node => node.id === edge.from);
             const toNode = this.nodes.find(node => node.id === edge.to);
             if (!fromNode || !toNode) continue;
 
-            const startX = fromNode.x + fromNode.size / 2;
-            const startY = fromNode.y + fromNode.size / 2;
-            const endX = toNode.x + toNode.size / 2;
-            const endY = toNode.y + toNode.size / 2;
-
-            const distance = Math.abs(
-                ((endY - startY) * p.x - (endX - startX) * p.y + endX * startY - endY * startX) /
-                Math.sqrt((endY - startY) ** 2 + (endX - startX) ** 2)
-            );
-
-            if (distance < 5) return edge;
+            const path = edgePath(
+                fromNode.x + fromNode.size / 2, fromNode.y + fromNode.size / 2,
+                toNode.x + toNode.size / 2, toNode.y + toNode.size / 2,
+                bends.get(edge) ?? 0);
+            if (distanceToPath(p, path) < 5) return edge;
         }
         return null;
     }

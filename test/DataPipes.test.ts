@@ -710,4 +710,58 @@ describe('DataPipes', () => {
             expect(dp.getLastPngSize()!.w).toBe(50); // small target downscales by width
         });
     });
+
+    // ---------------------------------------------------------------
+    // parallel same-pair edges: automatic fan-out (separated curves)
+
+    describe('parallel same-pair edges', () => {
+        let dp: DataPipes;
+        let events: Array<Record<string, any>>;
+
+        beforeEach(() => {
+            events = [];
+            dp = new DataPipes(container, 2000, 2000, (e) => events.push(e), { holdMs: 50 });
+            dp.addNode({ id: 'src', x: 100, y: 100, size: 40, outputKind: 'data' });
+            dp.addNode({
+                id: 'dst', x: 400, y: 100, size: 40,
+                inputs: [{ id: 'A' }, { id: 'B' }],
+            });
+        });
+
+        const pointer = (type: string, x: number, y: number) => {
+            const rect = dp.getWrapper().getBoundingClientRect();
+            dp.getWrapper().dispatchEvent(new PointerEvent(type, {
+                bubbles: true, pointerId: 1,
+                clientX: rect.left + x, clientY: rect.top + y,
+            }));
+        };
+
+        const addPair = () => {
+            expect(dp.addEdge({ id: 'E-1', from: 'src', to: 'dst', toPort: 'A' })).toBe('E-1');
+            expect(dp.addEdge({ id: 'E-2', from: 'src', to: 'dst', toPort: 'B' })).toBe('E-2');
+        };
+
+        const holdAt = async (x: number, y: number): Promise<string[]> => {
+            pointer('pointerdown', x, y);
+            await new Promise((r) => setTimeout(r, 150));
+            pointer('pointerup', x, y);
+            return events.filter(e => e.state === 'edgeHold').map(e => e.edge);
+        };
+
+        it('both edges of a same-pair group exist and stay individually hittable', async () => {
+            addPair();
+            // chord (120,120) -> (420,120): E-1 (natural id first) bows up
+            // (apex 270,112), E-2 bows down (apex 270,128)
+            expect(await holdAt(270, 112)).toEqual(['E-1']);
+            // a fresh press toggles selection off, so reset before the second
+            await new Promise((r) => setTimeout(r, 50));
+            events.length = 0;
+            expect(await holdAt(270, 128)).toEqual(['E-2']);
+        });
+
+        it('a single edge between a pair keeps the straight rendering and hit', async () => {
+            expect(dp.addEdge({ id: 'E-1', from: 'src', to: 'dst', toPort: 'A' })).toBe('E-1');
+            expect(await holdAt(270, 120)).toEqual(['E-1']); // straight chord midpoint
+        });
+    });
 });
