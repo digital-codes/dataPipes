@@ -117,11 +117,18 @@ class DataPipes {
     // zoom clamp range; datencafe widens it via zoomLimits()
     private zoomMin = 0.25;
     private zoomMax = 1;
-    // HiDPI rendering: backing store at devicePixelRatio (capped), CSS size
-    // kept at logical pixels so layout, hit-testing and tests stay in css px
-    private cssW: number;
-    private cssH: number;
-    private pixelRatio: number;
+    // pane-anchored HiDPI rendering: the live canvas represents the visible
+    // pane (host container client size), backing store = pane ×
+    // devicePixelRatio (re-read per repaint, clamped 1–3). The camera
+    // (viewport scale/translate) lives in the 2D context transform — not in
+    // a CSS transform — so every zoom/pan re-rasterizes at native screen
+    // resolution. modelW/modelH keep the model coordinate extent
+    // (constructor size) and serve as pane fallback while the host
+    // container is unmeasured.
+    private modelW: number;
+    private modelH: number;
+    private renderCount = 0; // test hook: repaints since construction
+    private repaintHandle: number | ReturnType<typeof setTimeout> | null = null;
 
     private viewport = { scale: 1, translateX: 0, translateY: 0 };
 
@@ -131,19 +138,18 @@ class DataPipes {
         this.container = container;
         this.wrapper = document.createElement("div");
         this.wrapper.style.position = "relative";
-        this.wrapper.style.width = `${width}px`;
-        this.wrapper.style.height = `${height}px`;
-        this.wrapper.style.overflow = "visible";
-        this.wrapper.style.transformOrigin = "0 0";
+        // the wrapper is the pane-sized interaction/background surface; the
+        // model extent moves into the camera transform
+        this.wrapper.style.width = "100%";
+        this.wrapper.style.height = "100%";
+        this.modelW = width;
+        this.modelH = height;
         this.canvas = document.createElement("canvas");
-        this.cssW = width;
-        this.cssH = height;
-        const dpr = (globalThis as { devicePixelRatio?: number }).devicePixelRatio ?? 1;
-        this.pixelRatio = Math.min(Math.max(dpr || 1, 1), 2);
-        this.canvas.width = Math.round(width * this.pixelRatio);
-        this.canvas.height = Math.round(height * this.pixelRatio);
-        this.canvas.style.width = `${width}px`;
-        this.canvas.style.height = `${height}px`;
+        // the canvas covers the visible pane; CSS size and backing store are
+        // (re-)derived from the container on every repaint
+        this.canvas.style.position = "absolute";
+        this.canvas.style.left = "0";
+        this.canvas.style.top = "0";
 
         this.wrapper.appendChild(this.canvas);
         container.appendChild(this.wrapper);
@@ -178,6 +184,55 @@ class DataPipes {
 
     getCanvas(): HTMLCanvasElement {
         return this.canvas;
+    }
+
+    // ---------------- pane / raster management ----------------
+
+    // display density, re-read on demand (picks up browser zoom / monitor
+    // changes), clamped 1..3
+    private currentPixelRatio(): number {
+        const dpr = (globalThis as { devicePixelRatio?: number }).devicePixelRatio ?? 1;
+        return Math.min(Math.max(dpr || 1, 1), 3);
+    }
+
+    // visible pane size in CSS px; falls back to the model extent while the
+    // host container is unmeasured (client size 0, e.g. before layout)
+    private measurePane(): { w: number; h: number } {
+        return {
+            w: this.wrapper.clientWidth || this.modelW,
+            h: this.wrapper.clientHeight || this.modelH,
+        };
+    }
+
+    // (re)allocate the backing store to pane × density. Device-pixel exact;
+    // skips the (clearing) width/height writes when nothing changed.
+    private allocateBacking(paneW: number, paneH: number, dpr: number): void {
+        const bw = Math.max(1, Math.round(paneW * dpr));
+        const bh = Math.max(1, Math.round(paneH * dpr));
+        if (this.canvas.width !== bw || this.canvas.height !== bh) {
+            this.canvas.width = bw;
+            this.canvas.height = bh;
+        }
+        this.canvas.style.width = `${paneW}px`;
+        this.canvas.style.height = `${paneH}px`;
+    }
+
+    // coalesce burst camera changes (wheel, pinch, pan, resize) into one
+    // repaint per animation frame; timer fallback for non-rAF environments
+    private scheduleRepaint(): void {
+        if (this.repaintHandle !== null) return;
+        const raf = (globalThis as { requestAnimationFrame?: (cb: () => void) => number }).requestAnimationFrame;
+        if (typeof raf === "function") {
+            this.repaintHandle = raf(() => {
+                this.repaintHandle = null;
+                this.render();
+            });
+        } else {
+            this.repaintHandle = setTimeout(() => {
+                this.repaintHandle = null;
+                this.render();
+            }, 16);
+        }
     }
 
     // ---------------- callbacks ----------------
@@ -366,13 +421,12 @@ class DataPipes {
 
     // model-space rectangle currently visible inside the container
     getViewRect(): { x1: number; y1: number; w: number; h: number } {
-        const cw = this.container.clientWidth || this.canvas.width;
-        const ch = this.container.clientHeight || this.canvas.height;
+        const pane = this.measurePane();
         return {
             x1: -this.viewport.translateX / this.viewport.scale,
             y1: -this.viewport.translateY / this.viewport.scale,
-            w: cw / this.viewport.scale,
-            h: ch / this.viewport.scale,
+            w: pane.w / this.viewport.scale,
+            h: pane.h / this.viewport.scale,
         };
     }
 
@@ -390,17 +444,11 @@ class DataPipes {
     }
 
     center(): void {
-        // Calculate the center of the canvas and the container
-        const containerCenterX = this.container.clientWidth / 2;
-        const containerCenterY = this.container.clientHeight / 2;
-
-        const canvasCenterX = this.canvas.width / 2;
-        const canvasCenterY = this.canvas.height / 2;
-
-        // Calculate translation needed to center the canvas in the viewport
-        this.viewport.translateX = containerCenterX - canvasCenterX * this.viewport.scale;
-        this.viewport.translateY = containerCenterY - canvasCenterY * this.viewport.scale;
-
+        // center the model extent within the visible pane (CSS px units both
+        // sides — was canvas device px vs container CSS px mixing)
+        const pane = this.measurePane();
+        this.viewport.translateX = pane.w / 2 - (this.modelW / 2) * this.viewport.scale;
+        this.viewport.translateY = pane.h / 2 - (this.modelH / 2) * this.viewport.scale;
         this.updateViewport();
     }
 
@@ -550,6 +598,11 @@ class DataPipes {
         return this.iconCache.size;
     }
 
+    // test hook: number of repaints since construction (coalescing checks)
+    getRenderCount(): number {
+        return this.renderCount;
+    }
+
     // dimensions of the last png() export (test hook: content-fit behaviour)
     getLastPngSize(): { w: number; h: number } | null {
         return this.lastPng;
@@ -567,19 +620,31 @@ class DataPipes {
         return img.complete && img.naturalWidth > 0 ? img : null;
     }
 
+    // camera changed: store state (synchronous, so getView()/getZoom()/
+    // getViewRect() and the gesture math stay synchronous) and mark the
+    // raster stale for the next animation frame. No CSS transform — the
+    // scene is re-rasterized through the context transform instead.
     private updateViewport(): void {
-        this.wrapper.style.transform = `
-            translate(${this.viewport.translateX}px, ${this.viewport.translateY}px)
-            scale(${this.viewport.scale})
-        `;
-        this.wrapper.style.background = this.bgColor;
+        this.scheduleRepaint();
     }
 
+    // synchronous repaint of the visible pane (viewport-window rendering).
+    // Graph mutations and icon loads call this directly; camera changes go
+    // through scheduleRepaint(). Shared drawing code lives in drawScene().
     private render(): void {
+        this.renderCount++;
         this.wrapper.style.background = this.bgColor;
-        // HiDPI: draw in logical px, backing store is pixelRatio-folded
-        this.context.setTransform(this.pixelRatio, 0, 0, this.pixelRatio, 0, 0);
-        this.context.clearRect(0, 0, this.cssW, this.cssH);
+        const dpr = this.currentPixelRatio();
+        const pane = this.measurePane();
+        this.allocateBacking(pane.w, pane.h, dpr);
+
+        const s = Math.max(this.viewport.scale, 1e-6);
+        // clear in device px, then apply the camera as one transform
+        this.context.setTransform(1, 0, 0, 1, 0, 0);
+        this.context.clearRect(0, 0, this.canvas.width, this.canvas.height);
+        this.context.setTransform(
+            dpr * s, 0, 0, dpr * s,
+            dpr * this.viewport.translateX, dpr * this.viewport.translateY);
 
         // edge-drag preview
         if (this.edgeDrag) {
@@ -597,12 +662,21 @@ class DataPipes {
             }
         }
 
-        this.drawScene(this.context);
+        // visible model window; nodeVisible/edgeVisible add their own safety
+        // margins (stroke, arrowhead, bend apex, label text)
+        const clip = {
+            x1: -this.viewport.translateX / s,
+            y1: -this.viewport.translateY / s,
+            x2: (pane.w - this.viewport.translateX) / s,
+            y2: (pane.h - this.viewport.translateY) / s,
+        };
+        this.drawScene(this.context, clip);
     }
 
-    // edges + nodes; shared by the live canvas (DPR-scaled context) and the
-    // content-fitted offscreen png export
-    private drawScene(ctx: CanvasRenderingContext2D): void {
+    // edges + nodes; shared by the live canvas (pane-backed context with the
+    // camera transform) and the content-fitted offscreen png export (which
+    // passes no clip and therefore renders everything)
+    private drawScene(ctx: CanvasRenderingContext2D, clip?: { x1: number; y1: number; x2: number; y2: number }): void {
         // fan-out map for parallel edges between the same node pair
         const bends = this.edgeBendOffsets();
         // Draw edges
@@ -610,6 +684,7 @@ class DataPipes {
             const fromNode = this.nodes.find(node => node.id === edge.from);
             const toNode = this.nodes.find(node => node.id === edge.to);
             if (!fromNode || !toNode) continue;
+            if (clip && !this.edgeVisible(fromNode, toNode, clip)) continue;
 
             const path = edgePath(
                 fromNode.x + fromNode.size / 2, fromNode.y + fromNode.size / 2,
@@ -620,8 +695,28 @@ class DataPipes {
 
         // Draw nodes
         for (const node of this.nodes) {
+            if (clip && !this.nodeVisible(node, clip)) continue;
             this.drawNode(ctx, node);
         }
+    }
+
+    // conservative viewport culling: a shape is skipped only when its
+    // bounding box (plus margins) misses the visible model window entirely.
+    // The same margins the renderer uses feed the browser's antialiasing, so
+    // culled geometry was invisible on screen anyway.
+    private nodeVisible(node: NodeConfig, clip: { x1: number; y1: number; x2: number; y2: number }): boolean {
+        const pad = 24;
+        const yTop = node.y - (node.label ? this.textSize + 10 : 0);
+        return node.x - pad < clip.x2 && node.x + node.size + pad > clip.x1
+            && yTop - pad < clip.y2 && node.y + node.size + pad > clip.y1;
+    }
+
+    private edgeVisible(fromNode: NodeConfig, toNode: NodeConfig, clip: { x1: number; y1: number; x2: number; y2: number }): boolean {
+        const pad = 24; // bend apex (±16) + arrowhead (16) + stroke
+        const cx1 = fromNode.x + fromNode.size / 2, cy1 = fromNode.y + fromNode.size / 2;
+        const cx2 = toNode.x + toNode.size / 2, cy2 = toNode.y + toNode.size / 2;
+        return Math.min(cx1, cx2) - pad < clip.x2 && Math.max(cx1, cx2) + pad > clip.x1
+            && Math.min(cy1, cy2) - pad < clip.y2 && Math.max(cy1, cy2) + pad > clip.y1;
     }
 
     // bend offset per edge: edges sharing the same directed from->to pair
@@ -792,19 +887,16 @@ class DataPipes {
 
     // ---------------- pointer coordinate mapping ----------------
 
-    // map a pointer event to canvas-local coordinates. Uses clientX/Y against
-    // the wrapper's (possibly CSS-transformed) rect so pan/zoom scale is
-    // divided out explicitly — independent of offsetX quirks.
+    // map a pointer event to model coordinates: pointer position in the
+    // pane, then through the inverse viewport transform. This is what makes
+    // hit-testing, dragging and edge creation exact at every zoom level.
     private localPoint(event: PointerEvent): { x: number; y: number } {
         const rect = this.wrapper.getBoundingClientRect();
         if (rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
-        // the rect already includes the CSS transform; the wrapper's layout
-        // width is the logical canvas width (device-pixel-ratio independent)
-        const sx = this.cssW / rect.width;
-        const sy = this.cssH / rect.height;
+        const s = Math.max(this.viewport.scale, 1e-6);
         return {
-            x: (event.clientX - rect.left) * sx,
-            y: (event.clientY - rect.top) * sy,
+            x: (event.clientX - rect.left - this.viewport.translateX) / s,
+            y: (event.clientY - rect.top - this.viewport.translateY) / s,
         };
     }
 
@@ -872,15 +964,18 @@ class DataPipes {
                 const dist = Math.max(Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), 1);
                 const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
                 const rect = this.wrapper.getBoundingClientRect();
+                const s = Math.max(this.viewport.scale, 1e-6);
                 this.pinch = {
                     dist,
-                    scale: this.viewport.scale,
+                    scale: s,
+                    // model midpoint under the gesture midpoint; base anchors
+                    // the screen origin so both stay locked while zooming
                     midModel: {
-                        x: (mid.x - rect.left) / this.viewport.scale,
-                        y: (mid.y - rect.top) / this.viewport.scale,
+                        x: (mid.x - rect.left - this.viewport.translateX) / s,
+                        y: (mid.y - rect.top - this.viewport.translateY) / s,
                     },
-                    baseX: rect.left - this.viewport.translateX,
-                    baseY: rect.top - this.viewport.translateY,
+                    baseX: rect.left,
+                    baseY: rect.top,
                 };
                 this.panDrag = null;
                 endHold();
@@ -1066,20 +1161,19 @@ class DataPipes {
             const newScale = Math.min(Math.max(oldScale * factor, this.zoomMin), this.zoomMax);
             if (newScale === oldScale) return;
             // model point under the cursor must stay under the cursor
-            const mx = (event.clientX - rect.left) / oldScale;
-            const my = (event.clientY - rect.top) / oldScale;
-            const baseX = rect.left - this.viewport.translateX;
-            const baseY = rect.top - this.viewport.translateY;
+            const mx = (event.clientX - rect.left - this.viewport.translateX) / oldScale;
+            const my = (event.clientY - rect.top - this.viewport.translateY) / oldScale;
             this.viewport.scale = newScale;
-            this.viewport.translateX = event.clientX - baseX - mx * newScale;
-            this.viewport.translateY = event.clientY - baseY - my * newScale;
+            this.viewport.translateX = event.clientX - rect.left - mx * newScale;
+            this.viewport.translateY = event.clientY - rect.top - my * newScale;
             this.updateViewport();
         }, { passive: false });
 
         if (window) {
             window.addEventListener("resize", () => {
-                // Optionally re-center the canvas on resize
-                this.resetView();
+                // re-measure the pane and repaint at the new resolution;
+                // the camera is kept (hosts re-fit via their own handlers)
+                this.updateViewport();
             });
         }
     }

@@ -26,9 +26,15 @@ describe('DataPipes', () => {
 
     test('should initialize the canvas within the container', () => {
         const dp = new DataPipes(container, 2000, 2000);
-        expect(container.querySelector('canvas')).toBeTruthy();
-        expect(container.querySelector('canvas')?.width).toBe(2000);
-        expect(container.querySelector('canvas')?.height).toBe(2000);
+        const canvas = container.querySelector('canvas')! as HTMLCanvasElement;
+        expect(canvas).toBeTruthy();
+        // pane-anchored HiDPI: backing store = visible pane x devicePixelRatio,
+        // not the 2000x2000 model extent
+        const dpr = (globalThis as { devicePixelRatio?: number }).devicePixelRatio || 1;
+        expect(canvas.width).toBe(Math.round(800 * dpr));
+        expect(canvas.height).toBe(Math.round(600 * dpr));
+        expect(canvas.style.width).toBe('800px');
+        expect(canvas.style.height).toBe('600px');
     });
 
     test('should initialize empty node and edge lists', () => {
@@ -514,11 +520,12 @@ describe('DataPipes', () => {
             const dp = new DataPipes(container, 2000, 2000);
             dp.addNode({ id: 'n1', x: 100, y: 100, size: 100 });
             dp.fitToContent();
-            const t = dp.getWrapper().style.transform;
+            const v = dp.getView();
             // scale clamped to default max 1; bbox 100x100 -> centred:
             // tx = (800-100)/2 - 100 = 250, ty = (600-100)/2 - 100 = 150
-            expect(t).toMatch(/scale\(1\)/);
-            expect(t).toMatch(/translate\(250px,\s*150px\)/);
+            expect(v.scale).toBe(1);
+            expect(v.translateX).toBe(250);
+            expect(v.translateY).toBe(150);
         });
 
         it('fitToContent default margin of 40px is applied when scale is free', () => {
@@ -526,17 +533,19 @@ describe('DataPipes', () => {
             dp.zoomLimits(0.05, 20);
             dp.addNode({ id: 'n1', x: 100, y: 100, size: 100 });
             dp.fitToContent();
-            const t = dp.getWrapper().style.transform;
+            const v = dp.getView();
             // scale = min((800-80)/100, (600-80)/100) = 5.2
-            expect(t).toMatch(/scale\(5\.?0*2?\)/);
-            expect(t).toMatch(/translate\(-380px,\s*-480px\)/);
+            expect(v.scale).toBeCloseTo(5.2, 5);
+            expect(v.translateX).toBeCloseTo(-380, 5);
+            expect(v.translateY).toBeCloseTo(-480, 5);
         });
 
         it('fitToContent on an empty graph resets the view', () => {
             const dp = new DataPipes(container, 2000, 2000);
             dp.pan(100, 100);
             dp.fitToContent();
-            expect(dp.getWrapper().style.transform).not.toMatch(/100/);
+            expect(dp.getView().translateX).toBe(0);
+            expect(dp.getView().translateY).toBe(0);
         });
 
         it('honours zoomLimits', () => {
@@ -555,6 +564,39 @@ describe('DataPipes', () => {
             expect(png.startsWith('data:image/png;base64,')).toBe(true);
             const full = dp.png({});
             expect(full.startsWith('data:image/png;base64,')).toBe(true);
+        });
+
+        it('png export is independent of the live viewport', () => {
+            const dp = new DataPipes(container, 2000, 2000);
+            dp.zoomLimits(0.5, 10);
+            dp.addNode({ id: 'n1', x: 100, y: 100, size: 100 });
+            const atRest = dp.png({ bg: '#ffffff', maxWidth: 1920 });
+            // zoom to 10x and pan far off-centre; the export must not care
+            for (let i = 0; i < 14; i++) dp.zoomin();
+            expect(dp.getZoom()).toBe(10);
+            dp.pan(5000, -5000);
+            const zoomed = dp.png({ bg: '#ffffff', maxWidth: 1920 });
+            expect(zoomed).toBe(atRest); // whole bbox at the same export scale
+            expect(dp.getLastPngSize()!.w).toBeLessThanOrEqual(1920);
+        });
+
+        it('center() uses CSS px units for pane and model extent', () => {
+            // dpr 2 would expose the old device-px mixing bug (canvas.width)
+            const desc = Object.getOwnPropertyDescriptor(globalThis, 'devicePixelRatio');
+            Object.defineProperty(globalThis, 'devicePixelRatio', { configurable: true, value: 2 });
+            try {
+                const dp = new DataPipes(container, 2000, 2000);
+                dp.zoomLimits(0.5, 10);
+                dp.zoomin(); // arbitrary scale, must not matter
+                dp.center();
+                const v = dp.getView();
+                // model centre (1000, 1000) sits at pane centre (400, 300)
+                expect(v.translateX).toBeCloseTo(400 - 1000 * v.scale, 5);
+                expect(v.translateY).toBeCloseTo(300 - 1000 * v.scale, 5);
+            } finally {
+                if (desc) Object.defineProperty(globalThis, 'devicePixelRatio', desc);
+                else delete (globalThis as { devicePixelRatio?: number }).devicePixelRatio;
+            }
         });
     });
 
@@ -629,20 +671,20 @@ describe('DataPipes', () => {
         };
 
         it('wheel zoom keeps the point under the cursor fixed', () => {
-            // cursor sits exactly on the node centre (press-free transform read)
-            // NB: the wrapper rect already includes the translate — don't subtract it
+            // cursor sits exactly on the node centre; the model point is read
+            // through the documented camera contract: screen = t + model*scale
             const readModel = (clientX: number, clientY: number) => {
-                const m = dp.getWrapper().style.transform.match(
-                    /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)\s*scale\(([\d.]+)\)/)!;
-                const s = parseFloat(m[3]);
+                const v = dp.getView();
                 const rect = dp.getWrapper().getBoundingClientRect();
-                return { x: (clientX - rect.left) / s, y: (clientY - rect.top) / s };
+                return {
+                    x: (clientX - rect.left - v.translateX) / v.scale,
+                    y: (clientY - rect.top - v.translateY) / v.scale,
+                };
             };
             const base = dp.getWrapper().getBoundingClientRect();
             const cx = base.left + 120, cy = base.top + 120; // on the node
             wheel(cx, cy, -100);
-            const t1 = dp.getWrapper().style.transform;
-            expect(t1).toMatch(/scale\(1.2\)/);
+            expect(dp.getZoom()).toBeCloseTo(1.2, 5);
             // node centre stays under the cursor
             const m = readModel(cx, cy);
             expect(m.x).toBeCloseTo(120, 5);
@@ -660,17 +702,12 @@ describe('DataPipes', () => {
             pointer('pointerdown', 1, 700, 300); // empty canvas
             pointer('pointermove', 1, 900, 200);
             pointer('pointerup', 1, 900, 200);
-            const t = dp.getWrapper().style.transform;
-            expect(t).toMatch(/translate\(200px,\s*-100px\)/);
-            // after panning, the node centre sits at base + translate + 120*scale;
-            // the (already transformed) rect leaves the translate to be added by the gesture only
-            const rect = dp.getWrapper().getBoundingClientRect();
-            const m = t.match(/translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)\s*scale\(([\d.]+)\)/)!;
-            const tx = parseFloat(m[1]); const ty = parseFloat(m[2]); const s = parseFloat(m[3]);
-            const prePanRect = { left: rect.left - tx, top: rect.top - ty };
-            const nx = prePanRect.left + tx + 120 * s; // = rect.left + 120*s
-            const ny = prePanRect.top + ty + 120 * s;  // = rect.top + 120*s
-            pointer('pointerdown', 2, nx - rect.left, ny - rect.top);
+            const v = dp.getView();
+            expect(v.translateX).toBe(200);
+            expect(v.translateY).toBe(-100);
+            // the node centre is now on screen at t + 120*scale; a press there
+            // must still hit it (pointer mapping through the inverse viewport)
+            pointer('pointerdown', 2, v.translateX + 120 * v.scale, v.translateY + 120 * v.scale);
             // panning keeps selection: a press on the node still selects it
             expect(dp.getNodes()[0].selected).toBe(true);
         });
@@ -762,6 +799,300 @@ describe('DataPipes', () => {
         it('a single edge between a pair keeps the straight rendering and hit', async () => {
             expect(dp.addEdge({ id: 'E-1', from: 'src', to: 'dst', toPort: 'A' })).toBe('E-1');
             expect(await holdAt(270, 120)).toEqual(['E-1']); // straight chord midpoint
+        });
+    });
+
+    // ---------------------------------------------------------------
+    // pane-anchored canvas resolution (native-resolution redraw change)
+
+    describe('canvas raster resolution', () => {
+        const frame = () => new Promise(r => requestAnimationFrame(() => r(null)));
+        const dprOf = () => (globalThis as { devicePixelRatio?: number }).devicePixelRatio || 1;
+
+        it('sizes the backing store to pane x dpr, not the model extent', () => {
+            const dp = new DataPipes(container, 2000, 2000);
+            const c = dp.getCanvas();
+            expect(c.width).toBe(Math.round(800 * dprOf()));
+            expect(c.height).toBe(Math.round(600 * dprOf()));
+        });
+
+        it('keeps the backing store when only the camera changes', async () => {
+            const dp = new DataPipes(container, 2000, 2000);
+            dp.zoomLimits(0.5, 10);
+            const w0 = dp.getCanvas().width;
+            const h0 = dp.getCanvas().height;
+            for (let i = 0; i < 5; i++) dp.zoomin();
+            await frame();
+            expect(dp.getZoom()).toBeGreaterThan(2);
+            expect(dp.getCanvas().width).toBe(w0); // pane unchanged
+            expect(dp.getCanvas().height).toBe(h0);
+        });
+
+        it('reallocates on container resize and keeps the viewport', async () => {
+            const dp = new DataPipes(container, 2000, 2000);
+            dp.pan(33, 44);
+            const v0 = dp.getView();
+            container.style.width = '400px';
+            container.style.height = '300px';
+            window.dispatchEvent(new Event('resize'));
+            await frame();
+            expect(dp.getCanvas().width).toBe(Math.round(400 * dprOf()));
+            expect(dp.getCanvas().height).toBe(Math.round(300 * dprOf()));
+            expect(dp.getView()).toEqual(v0); // camera kept (no view reset)
+        });
+
+        it('re-reads devicePixelRatio at the next repaint', async () => {
+            const dp = new DataPipes(container, 2000, 2000);
+            const dpr = dprOf();
+            const desc = Object.getOwnPropertyDescriptor(globalThis, 'devicePixelRatio');
+            Object.defineProperty(globalThis, 'devicePixelRatio', { configurable: true, value: dpr * 2 });
+            try {
+                dp.zoomin();
+                await frame();
+                expect(dp.getCanvas().width).toBe(Math.round(800 * dpr * 2));
+                expect(dp.getCanvas().height).toBe(Math.round(600 * dpr * 2));
+            } finally {
+                if (desc) Object.defineProperty(globalThis, 'devicePixelRatio', desc);
+                else delete (globalThis as { devicePixelRatio?: number }).devicePixelRatio;
+            }
+        });
+    });
+
+    // ---------------------------------------------------------------
+    // repaint scheduling: one coalesced repaint per camera burst
+
+    describe('viewport repaint scheduling', () => {
+        let dp: DataPipes;
+        const frame = () => new Promise(r => requestAnimationFrame(() => r(null)));
+
+        beforeEach(() => {
+            dp = new DataPipes(container, 2000, 2000);
+            dp.zoomLimits(0.5, 10);
+            dp.addNode({ id: 'n1', x: 100, y: 100, size: 40 });
+        });
+
+        it('coalesces a camera burst into a single repaint', async () => {
+            const before = dp.getRenderCount();
+            for (let i = 0; i < 8; i++) dp.zoomin();
+            expect(dp.getRenderCount()).toBe(before); // scheduled, not painted yet
+            await frame();
+            await frame();
+            expect(dp.getRenderCount()).toBe(before + 1);
+        });
+
+        it('every viewport mutator schedules a repaint', async () => {
+            const repaints = async (fn: () => void) => {
+                const before = dp.getRenderCount();
+                fn();
+                await frame();
+                return dp.getRenderCount() - before;
+            };
+            expect(await repaints(() => dp.zoomin())).toBe(1);
+            expect(await repaints(() => dp.zoomout())).toBe(1);
+            expect(await repaints(() => dp.zoomLimits(0.5, 10))).toBe(1);
+            expect(await repaints(() => dp.pan(10, 10))).toBe(1);
+            expect(await repaints(() => dp.resetView())).toBe(1);
+            expect(await repaints(() => dp.center())).toBe(1);
+            expect(await repaints(() => dp.fitToContent())).toBe(1);
+        });
+
+        it('graph mutations still repaint synchronously', () => {
+            const before = dp.getRenderCount();
+            dp.addNode({ id: 'n2', x: 300, y: 300, size: 40 });
+            expect(dp.getRenderCount()).toBe(before + 1);
+        });
+    });
+
+    // ---------------------------------------------------------------
+    // pointer mapping fidelity at arbitrary viewports
+
+    describe('pointer mapping across viewports', () => {
+        it('resolves identical model targets at zoom 1 and zoom ~4 with translation', () => {
+            const dp = new DataPipes(container, 2000, 2000);
+            dp.zoomLimits(0.25, 10);
+            dp.addNode({ id: 'n1', x: 100, y: 100, size: 80 });
+            const wrapper = dp.getWrapper();
+            // press at the pane position where model (mx,my) is rendered:
+            // screen = t + model*scale (documented camera contract)
+            const press = (mx: number, my: number) => {
+                const v = dp.getView();
+                const rect = wrapper.getBoundingClientRect();
+                const o = { clientX: rect.left + v.translateX + mx * v.scale, clientY: rect.top + v.translateY + my * v.scale };
+                wrapper.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 7, ...o }));
+                wrapper.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7, ...o }));
+            };
+            // zoom 1: interior selects, background clears
+            press(120, 120);
+            expect(dp.getNodes()[0].selected).toBe(true);
+            press(400, 400);
+            expect(dp.getNodes()[0].selected).toBe(false);
+            // zoom 4.x with translation: node still hit on-screen, and a
+            // point left of it does not
+            for (let i = 0; i < 8; i++) dp.zoomin(); // 1.2^8 == 4.2998
+            dp.pan(-350, -200);
+            press(120, 120);
+            expect(dp.getNodes()[0].selected).toBe(true);
+            press(90, 95); // outside the node bounds (100..180)
+            expect(dp.getNodes()[0].selected).toBe(false);
+        });
+    });
+
+    // ---------------------------------------------------------------
+    // conservative viewport culling on repaint (export unaffected)
+
+    describe('viewport culling', () => {
+        const frame = () => new Promise(r => requestAnimationFrame(() => r(null)));
+        it('repaint draws only shapes intersecting the window; crossing edges survive', async () => {
+            const dp = new DataPipes(container, 2000, 2000);
+            dp.zoomLimits(0.5, 10);
+            dp.addNode({ id: 'a', x: 0, y: 0, size: 80, shape: 'rect' });
+            dp.addNode({ id: 'b', x: 600, y: 600, size: 80, shape: 'rect' });
+            dp.addNode({ id: 'far', x: 1500, y: 1500, size: 80, shape: 'rect' });
+            dp.addEdge({ id: 'cross', from: 'a', to: 'b' }); // both ends off-window later
+            // spy on the drawing primitives (instance-level override)
+            const drawnNodes: string[] = [];
+            const drawnEdges: string[] = [];
+            const nodeOrig = (dp as unknown as Record<string, (c: CanvasRenderingContext2D, n: any) => void>)['drawNode'].bind(dp);
+            const edgeOrig = (dp as unknown as Record<string, (c: CanvasRenderingContext2D, p: any, e: any) => void>)['drawEdgeLine'].bind(dp);
+            (dp as unknown as Record<string, unknown>)['drawNode'] =
+                (c: CanvasRenderingContext2D, n: any) => { drawnNodes.push(String(n.id)); nodeOrig(c, n); };
+            (dp as unknown as Record<string, unknown>)['drawEdgeLine'] =
+                (c: CanvasRenderingContext2D, p: any, e: any) => { drawnEdges.push(String(e.id)); edgeOrig(c, p, e); };
+            // corner view at ~3x: window covers 'a' only, but the a->b edge
+            // chord crosses it and must survive culling
+            for (let i = 0; i < 6; i++) dp.zoomin(); // 1.2^6 == 2.986
+            dp.pan(150, 150);
+            await frame();
+            await frame();
+            expect(drawnNodes).toEqual(['a']);
+            expect(drawnEdges).toEqual(['cross']);
+        });
+    });
+
+    // ---------------------------------------------------------------
+    // migration guard: live pane raster vs the legacy model-extent raster
+
+    describe('migration: live raster vs legacy raster', () => {
+        const frame = () => new Promise(r => requestAnimationFrame(() => r(null)));
+        // luminance of a pixel; alpha ~0 renders as the white background
+        const lum = (d: Uint8ClampedArray, i: number): number => {
+            if (d[i + 3] < 10) return 255;
+            return 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        };
+        // walk from the white side towards the shape; count the antialiased
+        // gradient pixels until solid near-black is reached = blur band width
+        const rampWidth = (d: Uint8ClampedArray, w: number, x0: number, y: number): number => {
+            let band = 0;
+            for (let x = x0; x < x0 + 60 && x < w; x++) {
+                const L = lum(d, (y * w + x) * 4);
+                if (L > 225) continue;
+                if (L < 40) break;
+                band++;
+            }
+            return band;
+        };
+
+        it('rasterizes sharply where the old model-extent raster smeared (measured: live <= 2 px, legacy > 3 px)', async () => {
+            const dp = new DataPipes(container, 2000, 2000);
+            dp.zoomLimits(0.5, 10);
+            dp.addNode({ id: 'sq', x: 100, y: 100, size: 80, shape: 'rect', borderColor: '#000000' });
+            dp.fitToContent(2); // scale = min((800-4)/80, (600-4)/80) = 7.45
+            await frame();
+            await frame();
+            const v = dp.getView();
+            const s = v.scale;
+            const dpr = (globalThis as { devicePixelRatio?: number }).devicePixelRatio || 1;
+            const live = dp.getCanvas();
+            const liveData = live.getContext('2d')!.getImageData(0, 0, live.width, live.height);
+
+            // legacy baseline: rasterize the same scene the way <= 0.3.0 did —
+            // one 2000x2000 model-extent raster (x min(dpr,2)) at identity
+            // transform, then CSS-upscale by the zoom factor
+            const leg = document.createElement('canvas');
+            leg.width = Math.round(2000 * Math.min(dpr, 2));
+            leg.height = Math.round(2000 * Math.min(dpr, 2));
+            (dp as unknown as Record<string, (c: CanvasRenderingContext2D) => void>)['drawScene'](leg.getContext('2d')!);
+            const sim = document.createElement('canvas');
+            sim.width = live.width;
+            sim.height = live.height;
+            const sctx = sim.getContext('2d')!;
+            sctx.fillStyle = '#ffffff';
+            sctx.fillRect(0, 0, sim.width, sim.height);
+            sctx.imageSmoothingEnabled = true; // browser default CSS raster scaling
+            sctx.drawImage(leg, v.translateX * dpr, v.translateY * dpr,
+                2000 * Math.min(dpr, 2) * s, 2000 * Math.min(dpr, 2) * s);
+
+            // scan across the left border of the black-outlined square
+            const borderX = (v.translateX + 100 * s) * dpr;
+            const scanY = Math.round((v.translateY + 140 * s) * dpr);
+            const liveBand = rampWidth(liveData.data, live.width, Math.round(borderX) - 30, scanY);
+            const legacyBand = rampWidth(sctx.getImageData(0, 0, sim.width, sim.height).data, sim.width, Math.round(borderX) - 30, scanY);
+            // measured before/after at zoom 7.45 (cf. tmp/screen.png vs
+            // tmp/export.png): live raster = 0-1 px transition (vector edge
+            // at device resolution), legacy raster = ~5 px smear (one AA
+            // column of the 2000 px model raster upscaled 7.45x). Assertion
+            // bands are loose around these to survive renderers/AA changes.
+            expect(liveBand).toBeLessThanOrEqual(2);   // native-resolution edge
+            expect(legacyBand).toBeGreaterThan(3);     // upsampled model raster
+            expect(legacyBand).toBeGreaterThan(liveBand);
+        });
+    });
+
+    // ---------------------------------------------------------------
+    // host integration compatibility (datencafe usage contract)
+
+    describe('host integration compatibility', () => {
+        const frame = () => new Promise(r => requestAnimationFrame(() => r(null)));
+
+        it('supports the datencafe pipeline usage pattern end to end', async () => {
+            const dp = new DataPipes(container, 2000, 2000);            // PipelineCanvas: new DataPipes(host, 2000, 2000)
+            dp.zoomLimits(0.5, 10);                                     // WorkFlow: pipeline.zoomLimits(MINZOOM, MAXZOOM)
+            dp.addNode({ id: 'N1', x: 100, y: 100, size: 60, icon: PIXEL_ICON, label: 'N1' });
+            dp.addNode({ id: 'N2', x: 600, y: 300, size: 60, label: 'N2' });
+            dp.addEdge({ id: 'e1', from: 'N1', to: 'N2', label: 'e1-A' });
+            dp.fitToContent();                                          // zoomFit -> arrangeFlow -> fitToContent
+            for (let i = 0; i < 6; i++) dp.zoomin();                    // zoom into the active area
+            dp.pan(-1500, -1000);                                       // focus the second node
+            await frame();
+            await frame();
+
+            // DOM/CSS contract wrapper + canvas (.flow > div, .flow canvas)
+            const wrapper = dp.getWrapper();
+            const canvas = dp.getCanvas();
+            expect(wrapper.style.position).toBe('relative');
+            expect(wrapper.style.width).toBe('100%');
+            expect(wrapper.style.height).toBe('100%');
+            expect(canvas.style.position).toBe('absolute');
+            expect(canvas.style.left).toBe('0px');
+            expect(canvas.style.top).toBe('0px');
+
+            // hit-test while zoomed (viewstate -> screen mapping)
+            const v = dp.getView();
+            const rect = wrapper.getBoundingClientRect();
+            const hitAt = {
+                clientX: rect.left + v.translateX + (600 + 30) * v.scale,
+                clientY: rect.top + v.translateY + (300 + 30) * v.scale,
+            };
+            wrapper.dispatchEvent(new PointerEvent('pointerdown', {
+                bubbles: true, pointerId: 9, ...hitAt,
+            }));
+            expect(dp.getNodes().find(n => n.id === 'N2')!.selected).toBe(true);
+            wrapper.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 9, ...hitAt }));
+            wrapper.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 9, ...hitAt }));
+            expect(dp.getNodes().find(n => n.id === 'N2')!.selected).toBe(true);
+
+            // theme recolor through instance fields + rerender (flowTheme pattern)
+            (dp as unknown as { bgColor: string }).bgColor = '#222222';
+            dp.modifyNodeStyle('N1', {});
+            // Firefox serializes to rgb(); either form proves the theme applied
+            expect(wrapper.style.background).toMatch(/#222222|rgb\(34, 34, 34\)/);
+            dp.modifyNodeStyle('N1', {});
+            (dp as unknown as { bgColor: string }).bgColor = 'white';
+            dp.modifyNodeStyle('N1', {});
+
+            // png export still produces the content-graph light render
+            const png = dp.png({ bg: '#ffffff', maxWidth: 1920 });      // screenShot()/htmlDocs()
+            expect(png.startsWith('data:image/png;base64,')).toBe(true);
         });
     });
 });

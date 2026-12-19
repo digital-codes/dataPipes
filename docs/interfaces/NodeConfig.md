@@ -1,4 +1,4 @@
-[**datapipes v0.1.0**](../README.md)
+[**datapipes v0.4.0**](../README.md)
 
 ***
 
@@ -6,63 +6,79 @@
 
 # Interface: NodeConfig
 
-Defined in: [DataPipes.ts:2](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L2)
+Defined in: [DataPipes.ts:16](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L16)
 
 ## Properties
 
 ### bgColor?
 
-> `optional` **bgColor**: `string`
+> `optional` **bgColor?**: `string`
 
-Defined in: [DataPipes.ts:8](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L8)
+Defined in: [DataPipes.ts:22](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L22)
 
 ***
 
 ### borderColor?
 
-> `optional` **borderColor**: `string`
+> `optional` **borderColor?**: `string`
 
-Defined in: [DataPipes.ts:7](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L7)
+Defined in: [DataPipes.ts:21](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L21)
 
 ***
 
 ### icon?
 
-> `optional` **icon**: `string`
+> `optional` **icon?**: `string`
 
-Defined in: [DataPipes.ts:10](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L10)
+Defined in: [DataPipes.ts:24](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L24)
 
 ***
 
 ### id?
 
-> `optional` **id**: `string`
+> `optional` **id?**: `string`
 
-Defined in: [DataPipes.ts:3](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L3)
+Defined in: [DataPipes.ts:17](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L17)
+
+***
+
+### inputs?
+
+> `optional` **inputs?**: [`NodePort`](NodePort.md)[]
+
+Defined in: [DataPipes.ts:28](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L28)
 
 ***
 
 ### label?
 
-> `optional` **label**: `string`
+> `optional` **label?**: `string`
 
-Defined in: [DataPipes.ts:11](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L11)
+Defined in: [DataPipes.ts:25](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L25)
+
+***
+
+### outputKind?
+
+> `optional` **outputKind?**: `string`
+
+Defined in: [DataPipes.ts:30](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L30)
 
 ***
 
 ### selected?
 
-> `optional` **selected**: `boolean`
+> `optional` **selected?**: `boolean`
 
-Defined in: [DataPipes.ts:12](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L12)
+Defined in: [DataPipes.ts:26](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L26)
 
 ***
 
 ### shape?
 
-> `optional` **shape**: `"square"` \| `"circle"` \| `"star"`
+> `optional` **shape?**: [`NodeShape`](../type-aliases/NodeShape.md)
 
-Defined in: [DataPipes.ts:9](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L9)
+Defined in: [DataPipes.ts:23](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L23)
 
 ***
 
@@ -70,7 +86,7 @@ Defined in: [DataPipes.ts:9](https://github.com/digital-codes/dataPipes/blob/1d7
 
 > **size**: `number`
 
-Defined in: [DataPipes.ts:6](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L6)
+Defined in: [DataPipes.ts:20](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L20)
 
 ***
 
@@ -78,7 +94,7 @@ Defined in: [DataPipes.ts:6](https://github.com/digital-codes/dataPipes/blob/1d7
 
 > **x**: `number`
 
-Defined in: [DataPipes.ts:4](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L4)
+Defined in: [DataPipes.ts:18](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L18)
 
 ***
 
@@ -86,4 +102,4 @@ Defined in: [DataPipes.ts:4](https://github.com/digital-codes/dataPipes/blob/1d7
 
 > **y**: `number`
 
-Defined in: [DataPipes.ts:5](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L5)
+Defined in: [DataPipes.ts:19](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L19)

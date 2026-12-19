@@ -1,4 +1,4 @@
-[**datapipes v0.1.0**](../README.md)
+[**datapipes v0.4.0**](../README.md)
 
 ***
 
@@ -6,15 +6,15 @@
 
 # Class: DataPipes
 
-Defined in: [DataPipes.ts:25](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L25)
+Defined in: [DataPipes.ts:64](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L64)
 
 ## Constructors
 
 ### Constructor
 
-> **new DataPipes**(`container`, `width`, `height`, `callBack`): `DataPipes`
+> **new DataPipes**(`container`, `width`, `height`, `callBack?`, `options?`): `DataPipes`
 
-Defined in: [DataPipes.ts:53](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L53)
+Defined in: [DataPipes.ts:135](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L135)
 
 #### Parameters
 
@@ -30,9 +30,13 @@ Defined in: [DataPipes.ts:53](https://github.com/digital-codes/dataPipes/blob/1d
 
 `number`
 
-##### callBack
+##### callBack?
 
-`null` | `string` | (`result`) => `void`
+`string` \| ((`result`) => `void`) \| `null`
+
+##### options?
+
+[`DataPipesOptions`](../interfaces/DataPipesOptions.md) = `{}`
 
 #### Returns
 
@@ -42,9 +46,9 @@ Defined in: [DataPipes.ts:53](https://github.com/digital-codes/dataPipes/blob/1d
 
 ### addEdge()
 
-> **addEdge**(`config`): `string`
+> **addEdge**(`config`): `string` \| `null`
 
-Defined in: [DataPipes.ts:112](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L112)
+Defined in: [DataPipes.ts:262](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L262)
 
 #### Parameters
 
@@ -54,7 +58,7 @@ Defined in: [DataPipes.ts:112](https://github.com/digital-codes/dataPipes/blob/1
 
 #### Returns
 
-`string`
+`string` \| `null`
 
 ***
 
@@ -62,7 +66,7 @@ Defined in: [DataPipes.ts:112](https://github.com/digital-codes/dataPipes/blob/1
 
 > **addNode**(`config`): `string`
 
-Defined in: [DataPipes.ts:95](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L95)
+Defined in: [DataPipes.ts:246](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L246)
 
 #### Parameters
 
@@ -76,11 +80,11 @@ Defined in: [DataPipes.ts:95](https://github.com/digital-codes/dataPipes/blob/1d
 
 ***
 
-### center()
+### cancelEdge()
 
-> **center**(): `void`
+> **cancelEdge**(): `void`
 
-Defined in: [DataPipes.ts:191](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L191)
+Defined in: [DataPipes.ts:383](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L383)
 
 #### Returns
 
@@ -88,11 +92,115 @@ Defined in: [DataPipes.ts:191](https://github.com/digital-codes/dataPipes/blob/1
 
 ***
 
+### canConnect()
+
+> **canConnect**(`fromId`, `toId`, `toPort?`): [`ConnectCheck`](../type-aliases/ConnectCheck.md)
+
+Defined in: [DataPipes.ts:287](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L287)
+
+#### Parameters
+
+##### fromId
+
+`string`
+
+##### toId
+
+`string`
+
+##### toPort?
+
+`string`
+
+#### Returns
+
+[`ConnectCheck`](../type-aliases/ConnectCheck.md)
+
+***
+
+### center()
+
+> **center**(): `void`
+
+Defined in: [DataPipes.ts:446](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L446)
+
+#### Returns
+
+`void`
+
+***
+
+### fitToContent()
+
+> **fitToContent**(`padding?`): `void`
+
+Defined in: [DataPipes.ts:456](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L456)
+
+#### Parameters
+
+##### padding?
+
+`number` = `40`
+
+#### Returns
+
+`void`
+
+***
+
+### freeInputs()
+
+> **freeInputs**(`nodeId`): `string`[]
+
+Defined in: [DataPipes.ts:304](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L304)
+
+#### Parameters
+
+##### nodeId
+
+`string`
+
+#### Returns
+
+`string`[]
+
+***
+
+### fromJSON()
+
+> **fromJSON**(`json`): `void`
+
+Defined in: [DataPipes.ts:558](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L558)
+
+#### Parameters
+
+##### json
+
+[`GraphJSON`](../interfaces/GraphJSON.md)
+
+#### Returns
+
+`void`
+
+***
+
+### getCanvas()
+
+> **getCanvas**(): `HTMLCanvasElement`
+
+Defined in: [DataPipes.ts:185](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L185)
+
+#### Returns
+
+`HTMLCanvasElement`
+
+***
+
 ### getEdges()
 
 > **getEdges**(): [`EdgeConfig`](../interfaces/EdgeConfig.md)[]
 
-Defined in: [DataPipes.ts:139](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L139)
+Defined in: [DataPipes.ts:354](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L354)
 
 #### Returns
 
@@ -100,11 +208,35 @@ Defined in: [DataPipes.ts:139](https://github.com/digital-codes/dataPipes/blob/1
 
 ***
 
+### getIconCacheSize()
+
+> **getIconCacheSize**(): `number`
+
+Defined in: [DataPipes.ts:597](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L597)
+
+#### Returns
+
+`number`
+
+***
+
+### getLastPngSize()
+
+> **getLastPngSize**(): \{ `h`: `number`; `w`: `number`; \} \| `null`
+
+Defined in: [DataPipes.ts:607](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L607)
+
+#### Returns
+
+\{ `h`: `number`; `w`: `number`; \} \| `null`
+
+***
+
 ### getNodes()
 
 > **getNodes**(): [`NodeConfig`](../interfaces/NodeConfig.md)[]
 
-Defined in: [DataPipes.ts:136](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L136)
+Defined in: [DataPipes.ts:351](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L351)
 
 #### Returns
 
@@ -112,11 +244,75 @@ Defined in: [DataPipes.ts:136](https://github.com/digital-codes/dataPipes/blob/1
 
 ***
 
+### getRenderCount()
+
+> **getRenderCount**(): `number`
+
+Defined in: [DataPipes.ts:602](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L602)
+
+#### Returns
+
+`number`
+
+***
+
+### getView()
+
+> **getView**(): `object`
+
+Defined in: [DataPipes.ts:418](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L418)
+
+#### Returns
+
+`object`
+
+##### scale
+
+> **scale**: `number`
+
+##### translateX
+
+> **translateX**: `number`
+
+##### translateY
+
+> **translateY**: `number`
+
+***
+
+### getViewRect()
+
+> **getViewRect**(): `object`
+
+Defined in: [DataPipes.ts:423](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L423)
+
+#### Returns
+
+`object`
+
+##### h
+
+> **h**: `number`
+
+##### w
+
+> **w**: `number`
+
+##### x1
+
+> **x1**: `number`
+
+##### y1
+
+> **y1**: `number`
+
+***
+
 ### getWrapper()
 
 > **getWrapper**(): `HTMLElement`
 
-Defined in: [DataPipes.ts:91](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L91)
+Defined in: [DataPipes.ts:181](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L181)
 
 #### Returns
 
@@ -124,11 +320,23 @@ Defined in: [DataPipes.ts:91](https://github.com/digital-codes/dataPipes/blob/1d
 
 ***
 
+### getZoom()
+
+> **getZoom**(): `number`
+
+Defined in: [DataPipes.ts:413](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L413)
+
+#### Returns
+
+`number`
+
+***
+
 ### modifyEdgeStyle()
 
 > **modifyEdgeStyle**(`id`, `newStyles`): `void`
 
-Defined in: [DataPipes.ts:152](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L152)
+Defined in: [DataPipes.ts:366](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L366)
 
 #### Parameters
 
@@ -150,7 +358,7 @@ Defined in: [DataPipes.ts:152](https://github.com/digital-codes/dataPipes/blob/1
 
 > **modifyNodeStyle**(`id`, `newStyles`): `void`
 
-Defined in: [DataPipes.ts:144](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L144)
+Defined in: [DataPipes.ts:358](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L358)
 
 #### Parameters
 
@@ -172,7 +380,7 @@ Defined in: [DataPipes.ts:144](https://github.com/digital-codes/dataPipes/blob/1
 
 > **pan**(`dx`, `dy`): `void`
 
-Defined in: [DataPipes.ts:171](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L171)
+Defined in: [DataPipes.ts:433](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L433)
 
 #### Parameters
 
@@ -190,19 +398,65 @@ Defined in: [DataPipes.ts:171](https://github.com/digital-codes/dataPipes/blob/1
 
 ***
 
-### removeEdge()
+### png()
 
-> **removeEdge**(`from`, `to`): `void`
+> **png**(`options?`): `string`
 
-Defined in: [DataPipes.ts:131](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L131)
+Defined in: [DataPipes.ts:482](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L482)
 
 #### Parameters
 
-##### from
+##### options?
+
+###### bg?
 
 `string`
 
-##### to
+###### maxWidth?
+
+`number`
+
+#### Returns
+
+`string`
+
+***
+
+### removeEdge()
+
+> **removeEdge**(`fromOrEdge`, `to?`, `known?`): `void`
+
+Defined in: [DataPipes.ts:326](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L326)
+
+#### Parameters
+
+##### fromOrEdge
+
+`string` \| [`EdgeConfig`](../interfaces/EdgeConfig.md)
+
+##### to?
+
+`string`
+
+##### known?
+
+[`EdgeConfig`](../interfaces/EdgeConfig.md)
+
+#### Returns
+
+`void`
+
+***
+
+### removeEdgeById()
+
+> **removeEdgeById**(`id`): `void`
+
+Defined in: [DataPipes.ts:347](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L347)
+
+#### Parameters
+
+##### id
 
 `string`
 
@@ -216,7 +470,7 @@ Defined in: [DataPipes.ts:131](https://github.com/digital-codes/dataPipes/blob/1
 
 > **removeNode**(`id`): `void`
 
-Defined in: [DataPipes.ts:125](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L125)
+Defined in: [DataPipes.ts:312](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L312)
 
 #### Parameters
 
@@ -234,7 +488,7 @@ Defined in: [DataPipes.ts:125](https://github.com/digital-codes/dataPipes/blob/1
 
 > **resetView**(): `void`
 
-Defined in: [DataPipes.ts:177](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L177)
+Defined in: [DataPipes.ts:439](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L439)
 
 #### Returns
 
@@ -242,11 +496,63 @@ Defined in: [DataPipes.ts:177](https://github.com/digital-codes/dataPipes/blob/1
 
 ***
 
+### startEdge()
+
+> **startEdge**(`nodeId`): `void`
+
+Defined in: [DataPipes.ts:375](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L375)
+
+#### Parameters
+
+##### nodeId
+
+`string`
+
+#### Returns
+
+`void`
+
+***
+
+### toJSON()
+
+> **toJSON**(): [`GraphJSON`](../interfaces/GraphJSON.md)
+
+Defined in: [DataPipes.ts:521](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L521)
+
+#### Returns
+
+[`GraphJSON`](../interfaces/GraphJSON.md)
+
+***
+
 ### zoomin()
 
 > **zoomin**(): `void`
 
-Defined in: [DataPipes.ts:159](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L159)
+Defined in: [DataPipes.ts:393](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L393)
+
+#### Returns
+
+`void`
+
+***
+
+### zoomLimits()
+
+> **zoomLimits**(`min`, `max`): `void`
+
+Defined in: [DataPipes.ts:406](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L406)
+
+#### Parameters
+
+##### min
+
+`number`
+
+##### max
+
+`number`
 
 #### Returns
 
@@ -258,7 +564,7 @@ Defined in: [DataPipes.ts:159](https://github.com/digital-codes/dataPipes/blob/1
 
 > **zoomout**(): `void`
 
-Defined in: [DataPipes.ts:165](https://github.com/digital-codes/dataPipes/blob/1d7f6836cd0cf4a3a11ee416391b12745abaec7a/src/DataPipes.ts#L165)
+Defined in: [DataPipes.ts:399](https://github.com/digital-codes/dataPipes/blob/faebccdb9cfebbfde29c08513337ea3909912e82/src/DataPipes.ts#L399)
 
 #### Returns
 
